@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Manage Steam Headless using Steam presence and network inactivity."""
+"""Manage Steam Headless using Steam presence and Remote Play session state."""
 
 import argparse
 import json
@@ -35,21 +35,16 @@ def container_state(container):
     return status, container_id, started
 
 
-def network_bytes(container_id):
-    bus = ("/usr/bin/busctl", "--address=unix:path=/run/dbus/system_bus_socket", "--json=short")
-    service = "org.freedesktop.systemd1"
-    unit = json.loads(output(
-        *bus, "call", service, "/org/freedesktop/systemd1",
-        f"{service}.Manager", "GetUnit", "s", f"docker-{container_id}.scope",
-    ))["data"]
-    properties = output(
-        *bus, "get-property", service, unit[0], f"{service}.Scope",
-        "IPIngressBytes", "IPEgressBytes",
-    )
-    ingress, egress = (json.loads(line)["data"] for line in properties.splitlines())
-    if any(type(value) is not int or not 0 <= value < 2**64 - 1 for value in (ingress, egress)):
-        raise ValueError("Network accounting unavailable")
-    return ingress, egress
+def stream_stopped(container_id):
+    # Match lifecycle events in the current log. If rotation removes the
+    # evidence, wait for a new stop event before pausing.
+    stop = ">>> Stopped desktop stream"
+    events = output(
+        *DOCKER, "exec", container_id, "/bin/grep", "-aE",
+        r"^\[[^]]+\]\[[^]]+\] (Streaming initialized and listening|Streaming started to |>>> Starting desktop stream|>>> Stopped desktop stream[[:space:]]*$)",
+        "/home/default/.steam/steam/logs/streaming_log.txt",
+    ).splitlines()
+    return bool(events) and events[-1].rstrip().endswith("] " + stop)
 
 
 def get_presence(steam_id, key_file):
@@ -87,17 +82,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("container", help="Name of the existing Docker container")
     parser.add_argument("--steam-id", required=True)
-    parser.add_argument("--idle-seconds", type=int, required=True)
     parser.add_argument("--key-file", type=Path, default=os.getenv("STEAM_KEY_FILE"))
     args = parser.parse_args()
-    if args.idle_seconds < 1:
-        parser.error("--idle-seconds must be positive")
     if not re.fullmatch(r"[0-9]{17}", args.steam_id):
         parser.error("--steam-id must be a 17-digit SteamID64")
 
     last_presence = None
-    last_sample = None
-    idle_since = 0
     last_error = False
     while True:
         try:
@@ -110,27 +100,17 @@ def main():
 
         error = False
         try:
-            status, container_id, started = container_state(args.container)
-            if presence == "offline" and status == "running":
-                sample = (container_id, started, network_bytes(container_id))
-                now = time.monotonic()
-                if sample != last_sample:
-                    idle_since = now
-                elif now - idle_since >= args.idle_seconds:
-                    set_container_state("pause", args.container)
-                    sample = None
-                last_sample = sample
-            else:
-                last_sample = None
-                if presence == "online":
-                    action = {"paused": "unpause", "exited": "start", "created": "start"}.get(status)
-                    if action:
-                        set_container_state(action, args.container)
+            status, container_id, _ = container_state(args.container)
+            if presence == "offline" and status == "running" and stream_stopped(container_id):
+                set_container_state("pause", container_id)
+            elif presence == "online":
+                action = {"paused": "unpause", "exited": "start", "created": "start"}.get(status)
+                if action:
+                    set_container_state(action, container_id)
         except (OSError, ValueError, KeyError, TypeError, IndexError, subprocess.SubprocessError):
-            last_sample = None
             error = True
             if not last_error:
-                print("Steam container state, network counters or action unavailable", flush=True)
+                print("Steam container state, stream state or action unavailable", flush=True)
         last_error = error
         time.sleep(POLL_SECONDS)
 

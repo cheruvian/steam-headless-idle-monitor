@@ -6,8 +6,5 @@ services:
       - "${STEAM_CONTAINER:-steam-headless}"
       - --steam-id
       - "${STEAM_ID:?Set STEAM_ID to the monitored profile's SteamID64}"
-      - --idle-seconds
-      - "${STEAM_IDLE_SECONDS:-30}"
     volumes:
       - /run/docker.sock:/run/docker.sock
-      - /run/dbus/system_bus_socket:/run/dbus/system_bus_socket:ro
