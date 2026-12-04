@@ -36,12 +36,20 @@ def container_state(container):
 
 
 def network_bytes(container_id):
+    bus = ("/usr/bin/busctl", "--address=unix:path=/run/dbus/system_bus_socket", "--json=short")
+    service = "org.freedesktop.systemd1"
+    unit = json.loads(output(
+        *bus, "call", service, "/org/freedesktop/systemd1",
+        f"{service}.Manager", "GetUnit", "s", f"docker-{container_id}.scope",
+    ))["data"]
     properties = output(
-        "/usr/bin/systemctl", "show", f"docker-{container_id}.scope",
-        "-p", "IPIngressBytes", "-p", "IPEgressBytes",
+        *bus, "get-property", service, unit[0], f"{service}.Scope",
+        "IPIngressBytes", "IPEgressBytes",
     )
-    counters = dict(line.split("=", 1) for line in properties.splitlines() if "=" in line)
-    return int(counters["IPIngressBytes"]), int(counters["IPEgressBytes"])
+    ingress, egress = (json.loads(line)["data"] for line in properties.splitlines())
+    if any(type(value) is not int or not 0 <= value < 2**64 - 1 for value in (ingress, egress)):
+        raise ValueError("Network accounting unavailable")
+    return ingress, egress
 
 
 def get_presence(steam_id, key_file):
@@ -118,7 +126,7 @@ def main():
                     action = {"paused": "unpause", "exited": "start", "created": "start"}.get(status)
                     if action:
                         set_container_state(action, args.container)
-        except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+        except (OSError, ValueError, KeyError, TypeError, IndexError, subprocess.SubprocessError):
             last_sample = None
             error = True
             if not last_error:

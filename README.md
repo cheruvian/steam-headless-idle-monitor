@@ -11,11 +11,10 @@ Steam presence and that container's network activity.
 Every other case leaves the container as it is. A failed presence or network
 lookup clears the idle countdown.
 
-## Run on Linux
+## Host setup
 
-You need Python 3, a rootful Docker daemon using the systemd cgroup driver, and
-a host with systemd IP accounting support. Run the monitor on the Docker host
-with an account that can manage the target container.
+Use a Linux host with a rootful Docker daemon using the systemd cgroup driver
+and systemd IP accounting support.
 
 Enable network accounting on its systemd scope:
 
@@ -29,7 +28,35 @@ systemctl show "docker-$id.scope" -p IPIngressBytes -p IPEgressBytes
 Wait for numeric counters. If Compose replaces the container, enable accounting
 on the new scope.
 
-Run the monitor, substituting the existing container name and the SteamID64 of
+## Run with Docker Compose
+
+Set the existing target container, SteamID64, and idle timeout in a local
+`.env` file:
+
+```dotenv
+STEAM_CONTAINER=steam-headless
+STEAM_ID=STEAM_ID64
+STEAM_IDLE_SECONDS=30
+```
+
+Then run:
+
+```sh
+docker compose up -d --build
+docker compose logs -f monitor
+```
+
+The monitor uses the host's Docker socket to manage the target container and
+the host's system D-Bus socket to read the systemd counters. Docker socket
+access grants host-level control. Run the image only on a host you administer.
+
+To use the Steam Web API with Compose, mount the private key file read-only
+into the monitor and set `STEAM_KEY_FILE` to its path inside the container.
+
+## Run directly
+
+With Python 3 installed and access to the host's Docker socket, run the
+monitor, substituting the existing container name and the SteamID64 of
 the profile to monitor:
 
 ```sh

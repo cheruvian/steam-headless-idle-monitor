@@ -10,6 +10,17 @@ class PollFinished(Exception):
 
 
 class MonitorTest(unittest.TestCase):
+    def test_network_counters(self):
+        unit = '{"type":"o","data":["/unit"]}'
+        with patch.object(monitor, "output", side_effect=[
+            unit, '{"type":"t","data":12}\n{"type":"t","data":34}\n',
+        ]):
+            self.assertEqual(monitor.network_bytes("example"), (12, 34))
+        with patch.object(monitor, "output", side_effect=[
+            unit, '{"type":"t","data":18446744073709551615}\n{"type":"t","data":0}\n',
+        ]), self.assertRaises(ValueError):
+            monitor.network_bytes("example")
+
     def test_lifecycle_rules(self):
         cases = [
             ("online starts", ["online"], "exited", [], ["start"]),
